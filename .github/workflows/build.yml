@@ -1,0 +1,57 @@
+name: Build Debug APK
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Unzip project
+        run: |
+          test -f EncounterAI.zip || { echo "::error::仓库里没有 EncounterAI.zip"; exit 1; }
+          unzip -oq EncounterAI.zip
+          S=$(find . -maxdepth 3 -name settings.gradle.kts -not -path './.git/*' | head -1)
+          [ -n "$S" ] || { echo "::error::解压后找不到 settings.gradle.kts"; exit 1; }
+          echo "PROJECT_DIR=$(dirname "$S")" >> "$GITHUB_ENV"
+          find "$(dirname "$S")" -type f | sort
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: android-actions/setup-android@v3
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.7
+
+      - name: Build debug APK
+        run: |
+          cd "$PROJECT_DIR"
+          set -o pipefail
+          gradle assembleDebug --stacktrace --console=plain 2>&1 | tee "$GITHUB_WORKSPACE/build.log"
+
+      - name: Verify APK
+        run: |
+          APK=$(find "$PROJECT_DIR/app/build/outputs/apk/debug" -name '*.apk' | head -1)
+          [ -n "$APK" ] || { echo "::error::没有生成 APK"; exit 1; }
+          SIZE=$(stat -c%s "$APK"); echo "APK ${SIZE} bytes"
+          [ "$SIZE" -gt 1000000 ] || { echo "::error::APK 过小"; exit 1; }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EncounterAI-debug-apk
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
+          if-no-files-found: ignore
